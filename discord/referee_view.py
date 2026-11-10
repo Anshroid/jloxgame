@@ -1,42 +1,47 @@
-from datetime import timedelta
-from inspect import Signature, signature
 import json
+
+from inspect import Signature, signature
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from discord import ButtonStyle, Embed, InputTextStyle, Interaction, SelectOption
 from discord.ui import Button, DesignerModal, View, Select, InputText, Label
 
-from jloxgame.state import BoundEvent, EventInstance, GameContext
 if TYPE_CHECKING:
-    from jloxgame.bot import JLOXBot
+    from ..state import BoundEvent, Game
+    from .bot import Bot
 
-def event_embed(gctx: GameContext, i: int) -> Embed:
+from ..state import EventInstance
+
+def event_embed(gctx: Game, i: int) -> Embed:
     inst = gctx.event_log[i]
     embed = Embed()
-    embed.title = f"Event {i}: `{inst.__type__}`"
-    bound_event: BoundEvent[GameContext, Any, Any] = getattr(gctx, inst.__type__)
+    embed.title = f"Event {i}: `{inst["type"]}`"
+    bound_event: BoundEvent[Game, Any, Any] = getattr(gctx, inst["type"])
     
     sig = signature(bound_event.event.func, eval_str=True)
     params = {k: v for k, v in sig.parameters.items() if k != "self"}
     if len(params) > 25:
-        embed.description = json.dumps(inst.to_dict(), indent=4)
+        embed.description = json.dumps(inst, indent=4)
     else:
-        for value, key in zip(inst.args, params.keys()):
+        for value, key in zip(inst["args"], params.keys()):
             embed.add_field(name=key, value=json.dumps(value))
         
-        for key, value in inst.kwargs.items():
+        for key, value in inst["kwargs"].items():
             embed.add_field(name=key, value=json.dumps(value))
     
-    embed.set_footer(text=f"Game time: {timedelta(seconds=inst.__time__ // 1000)}" + ("\nThis event was scheduled and cannot be modified." if inst.was_scheduled else ""))
+    embed.set_footer(text=f"Game time: {timedelta(seconds=inst["time"] // 1000)}")
     
     return embed
 
-class RefereeView[ContextType: GameContext](View):
-    def __init__(self, gctx: ContextType, bot: JLOXBot[ContextType], i: int):
+class RefereeView[GameType: Game](View):
+    def __init__(self, gctx: GameType, bot: Bot[GameType], i: int):
         super().__init__(timeout=None)
         
         self.i = i
         self.gctx = gctx
+        
+        
         self.bot = bot
         
         self.left_btn = Button[Any](label="<", style=ButtonStyle.blurple)
@@ -56,7 +61,7 @@ class RefereeView[ContextType: GameContext](View):
         
         low = max(self.i-12, 0)
         self.jump_dropdown = Select(options=[
-            SelectOption(label=f"{timedelta(seconds=inst.__time__ // 1000)} - {inst.__type__}", value=str(j), default=j == self.i) 
+            SelectOption(label=f"{timedelta(seconds=inst["time"] // 1000)} - {inst["type"]}", value=str(j), default=j == self.i) 
             for inst, j in zip(self.gctx.event_log[low:self.i+13], range(low, self.i+13))
         ], placeholder="Jump to an event...")
         self.jump_dropdown.callback = self.jump
@@ -76,15 +81,14 @@ class RefereeView[ContextType: GameContext](View):
         self.left_btn.disabled = self.i == 0
         self.right_btn.disabled = self.i == len(self.gctx.event_log) - 1
         
-        self.edit_btn.disabled = self.toggle_btn.disabled = inst.was_scheduled
-        
-        self.toggle_btn.label = "Enable" if inst.__disabled__ else "Disable"
-        self.toggle_btn.emoji = "☑️" if inst.__disabled__ else "❎"
-        self.toggle_btn.style = ButtonStyle.green if inst.__disabled__ else ButtonStyle.red
+        event_disabled = inst.get("disabled", False)
+        self.toggle_btn.label = "Enable" if event_disabled else "Disable"
+        self.toggle_btn.emoji = "☑️" if event_disabled else "❎"
+        self.toggle_btn.style = ButtonStyle.green if event_disabled else ButtonStyle.red
         
         low = max(self.i-12, 0)
         self.jump_dropdown.options=[
-            SelectOption(label=f"{timedelta(seconds=inst.__time__ // 1000)} - {inst.__type__}", value=str(j), default=j == self.i) 
+            SelectOption(label=f"{timedelta(seconds=inst["time"] // 1000)} - {inst["type"]}", value=str(j), default=j == self.i) 
             for inst, j in zip(self.gctx.event_log[low:self.i+13], range(low, self.i+13))
         ]
         
@@ -92,13 +96,13 @@ class RefereeView[ContextType: GameContext](View):
         
     async def left(self, interaction: Interaction):
         self.i -= 1
-        while self.gctx.event_log[self.i].__type__ == "__reload__" and self.i > 0:
+        while self.gctx.event_log[self.i]["type"] == "__reload__" and self.i > 0:
             self.i -= 1
         await self.update()
         await interaction.response.defer()
     
     async def edit(self, interaction: Interaction):
-        bound_event: BoundEvent[ContextType, Any, Any] = getattr(self.gctx, self.gctx.event_log[self.i].__type__)
+        bound_event: BoundEvent[GameType, Any, Any] = getattr(self.gctx, self.gctx.event_log[self.i]["type"])
         sig = signature(bound_event.event.func, eval_str=True)
         modal = EditEventModal(self.gctx.event_log[self.i], sig)
         await interaction.response.send_modal(modal)
@@ -107,16 +111,7 @@ class RefereeView[ContextType: GameContext](View):
             if modal.overall_input is not None:
                 try:
                     assert modal.overall_input.value is not None
-                    event_dict = json.loads(modal.overall_input.value)
-                    inst = EventInstance(
-                        event_dict["__type__"], 
-                        event_dict["__time__"], 
-                        event_dict["args"], 
-                        event_dict["kwargs"], 
-                        False,
-                        event_dict.get("__disabled__", False)
-                    )
-                    
+                    inst = json.loads(modal.overall_input.value)
                     self.gctx.event_log[self.i] = inst
                 
                 except Exception:
@@ -130,39 +125,31 @@ class RefereeView[ContextType: GameContext](View):
                     
                     args = [json.loads(input.value) for input in modal.param_inputs if input.value is not None]
                     kwargs = json.loads(modal.kwargs.value)
-                    inst = EventInstance(
-                        self.gctx.event_log[self.i].__type__, 
-                        self.gctx.event_log[self.i].__time__, 
-                        args, 
-                        kwargs, 
-                        False,
-                        self.gctx.event_log[self.i].__disabled__, 
-                    )
-                    
-                    self.gctx.event_log[self.i] = inst
+                    self.gctx.event_log[self.i]["args"] = args
+                    self.gctx.event_log[self.i]["kwargs"] = kwargs
                     
                 except Exception:
                     await interaction.respond("Something went wrong - could not edit event!", ephemeral=True)
                     return
         
-        await self.gctx.save()
+        self.gctx.save()
         assert self.gctx.file
-        new_gctx = await self.bot.load_game(self.gctx.file)
+        new_gctx = self.bot.manager.load_game(self.gctx.file)
         if new_gctx is not None:
-            self.bot.games[self.gctx.thread_id] = new_gctx
+            self.bot.manager.games[self.gctx.game_id] = new_gctx
             self.gctx = new_gctx
         
         await self.update()
     
     async def toggle(self, interaction: Interaction):
         await interaction.response.defer()
-        self.gctx.event_log[self.i].__disabled__ = not self.gctx.event_log[self.i].__disabled__
+        self.gctx.event_log[self.i]["disabled"] = not self.gctx.event_log[self.i].get("disabled", False)
         
-        await self.gctx.save()
+        self.gctx.save()
         assert self.gctx.file
-        new_gctx = await self.bot.load_game(self.gctx.file)
+        new_gctx = self.bot.manager.load_game(self.gctx.file)
         if new_gctx is not None:
-            self.bot.games[self.gctx.thread_id] = new_gctx
+            self.bot.manager.games[self.gctx.game_id] = new_gctx
             self.gctx = new_gctx
 
         await self.update()
@@ -173,7 +160,7 @@ class RefereeView[ContextType: GameContext](View):
     
     async def right(self, interaction: Interaction):
         self.i += 1
-        while self.gctx.event_log[self.i].__type__ == "__reload__" and self.i < len(self.gctx.event_log) - 1:
+        while self.gctx.event_log[self.i]["type"] == "__reload__" and self.i < len(self.gctx.event_log) - 1:
             self.i += 1
         await self.update()
         await interaction.response.defer()
@@ -187,7 +174,7 @@ class RefereeView[ContextType: GameContext](View):
         
 class EditEventModal(DesignerModal):
     def __init__(self, inst: EventInstance, sig: Signature) -> None:
-        super().__init__(title=f"Edit event {inst.__type__} ({timedelta(seconds=inst.__time__ // 1000)})", timeout=None) # pyright: ignore[reportUnknownMemberType]
+        super().__init__(title=f"Edit event {inst["type"]} ({timedelta(seconds=inst["time"] // 1000)})", timeout=None) # pyright: ignore[reportUnknownMemberType]
         
         self.overall_input: InputText | None = None
         self.param_inputs: list[InputText] = []
@@ -195,14 +182,14 @@ class EditEventModal(DesignerModal):
         
         params = {k: v for k, v in sig.parameters.items() if k != "self"}
         if len(params) > 4:
-            self.overall_input = InputText(value=json.dumps(inst.to_dict(), indent=4), style=InputTextStyle.long)
+            self.overall_input = InputText(value=json.dumps(inst, indent=4), style=InputTextStyle.long)
             self.add_item(Label("Event JSON:", self.overall_input)) # pyright: ignore[reportUnknownMemberType]
         else:
-            for value, key in zip(inst.args, params.keys()):
+            for value, key in zip(inst["args"], params.keys()):
                 self.param_inputs.append(InputText(value=json.dumps(value)))
                 self.add_item(Label(key, self.param_inputs[-1])) # pyright: ignore[reportUnknownMemberType]
         
-            self.kwargs = InputText(value=json.dumps(inst.kwargs, indent=4), style=InputTextStyle.long)
+            self.kwargs = InputText(value=json.dumps(inst["kwargs"], indent=4), style=InputTextStyle.long)
             self.add_item(Label("Keyword Arguments (as JSON dict):", self.kwargs)) # pyright: ignore[reportUnknownMemberType]
             
     async def callback(self, interaction: Interaction):

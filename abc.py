@@ -1,7 +1,5 @@
 from collections.abc import Callable, Coroutine
-from typing import Any, TypeAlias, ParamSpec, TypeVar
+from typing import Any
 
-_P = ParamSpec("_P")
-_R = TypeVar("_R")
-
-AsyncCallable: TypeAlias = Callable[_P, Coroutine[Any, Any, _R]]
+type AsyncCallable[**Params, ReturnType] = Callable[Params, Coroutine[Any, Any, ReturnType]]
+type Serializable = str | int | float | bool | list[Serializable] | tuple[Serializable] | dict[str, Serializable]

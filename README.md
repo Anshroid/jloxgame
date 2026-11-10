@@ -29,7 +29,7 @@ See below for how to setup a working environment - this section is for how bot c
 
 You should first define your context class, and define methods for every game action. JLOXGame will provide team IDs (internally, the corresponding Discord Role IDs), so these should be used as parameters for identifying teams. It should be possible to run an entire example game, using all mechanics, with the class in a python script.
 
-At this point, JLOXGame can be introduced. Your context class should subclass `GameContext`, and all game actions should be marked with `@event()`. In your main file, create an instance of `JLOXBot` using your context class, and providing a save directory:
+At this point, JLOXGame can be introduced. Your context class should subclass `Game`, and all game actions should be marked with `@event()`. In your main file, create an instance of `JLOXBot` using your context class, and providing a save directory:
 
 ```py
 bot = jloxgame.JLOXBot(GameState, pathlib.Path() / "save")

@@ -1,12 +1,8 @@
-__title__="jloxgame"
-__name__="jloxgame"
+__title__="jlib"
+__name__="jlib"
 
-from pkgutil import extend_path
-__path__ = extend_path(__path__, __name__)
+__all__ = ['GameManager', 'Team', 'Game', 'event']
 
-# Define the __all__ variable
-__all__ = ['JLOXBot', 'Team', 'GameContext', 'event']
-
-# Import the submodules
-from .bot import JLOXBot
-from .state import GameContext, Team, event
+from .manager import GameManager
+from .state import Game, Team
+from .events import event

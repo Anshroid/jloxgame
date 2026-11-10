@@ -1,17 +1,13 @@
-from discord import (
-    SlashCommand, ClientException, ApplicationContext,
-    SlashCommandGroup
-)
-from typing import TYPE_CHECKING, OrderedDict, Callable, Any, Concatenate, cast, Self
 from inspect import Parameter
-
-if TYPE_CHECKING:
-    from .state import GameContext
-from .log_contextvars import game_id
+from typing import TYPE_CHECKING, OrderedDict, Callable, Any, Concatenate, cast, Self
 
 import discord
+from discord import SlashCommand, ClientException, ApplicationContext, SlashCommandGroup
 from discord.ext.commands.cooldowns import CooldownMapping, MaxConcurrency # pyright: ignore[reportMissingTypeStubs]
-from .abc import AsyncCallable
+
+if TYPE_CHECKING:
+    from ..abc import AsyncCallable
+    from ..state import Game
 
 class GameCommand[S](SlashCommand):
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
@@ -28,8 +24,7 @@ class GameCommand[S](SlashCommand):
                 return
 
             if TYPE_CHECKING:
-                gctx = cast(GameContext, gctx)
-            game_id.set(gctx.thread_id)
+                gctx = cast(Game, gctx)
             await func(dctx, gctx, *args, **kwargs)
 
         self.callback = applied        
