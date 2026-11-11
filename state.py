@@ -174,7 +174,7 @@ class DiscordTeam:
     def __init__(self, parent: Team) -> None:
         self.parent = parent
         
-        self.data: dict[str, Any] | None = {}
+        self.data: dict[str, Any] | None = None
         
         self._role: Role | None = None
         self._thread: Thread | None = None
@@ -192,13 +192,16 @@ class DiscordTeam:
         return self._thread
     
     def to_dict(self) -> dict[str, Serializable] | None:
-        return {"thread_id": self.thread.id, "role_id": self.role.id} if self._thread is not None and self._role is not None else None
+        if self._thread is None or self._role is None:
+            return self.data
+        else:
+            return {"thread_id": self.thread.id, "role_id": self.role.id}
 
 class DiscordGame:
     def __init__(self, parent: Game) -> None:
         self.parent = parent
         
-        self.data: dict[str, Any] | None = {}
+        self.data: dict[str, Any] | None = None
         
         self._thread: Thread | None = None
     
@@ -215,4 +218,7 @@ class DiscordGame:
         return teams[0] if len(teams) == 1 else None        
     
     def to_dict(self) -> dict[str, Serializable] | None:
-        return {"thread_id": self.thread.id} if self._thread is not None else None
+        if self._thread is None:
+            return self.data
+        else:
+            return {"thread_id": self.thread.id}
