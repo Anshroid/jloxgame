@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Self, TypedDict
 from uuid import UUID, uuid4
 
 from .abc import Serializable
-from .events import BoundEvent, EventInstance, event
+from .events import BoundEvent, EventInstance
 
 if TYPE_CHECKING:
     from discord import Member, Role, Thread, User
@@ -27,8 +27,8 @@ class Team:
         return self.name
 
 DiscordDict = TypedDict("DiscordDict", {"game": dict[str, Serializable] | None, "team": list[dict[str, Serializable] | None]})
-SaveFile = TypedDict("SaveFile", {"init_time": int, "last_update": int, "discord": DiscordDict, "event_log": list[EventInstance]})
-class Game(ABC):    
+SaveFile = TypedDict("SaveFile", {"init_time": int, "game_time": int, "discord": DiscordDict, "event_log": list[EventInstance]})
+class Game(ABC):
     def __init__(self) -> None:
         super().__init__()
         
@@ -36,14 +36,13 @@ class Game(ABC):
         self.__game_id: UUID = uuid4()
         
         self.__paused = True
-        self.__loading = False
         self.in_event = False
 
         self.__logger = logging.LoggerAdapter(logging.getLogger(f"jloxgame.game"), extra={"gameId": self.game_id})
         
         self.__init_time = time.time_ns() // 1000000
-        self.__last_update = 0
-        self.__pause_duration = 0
+        self.__game_time = 0
+        self.__time_offset = 0
 
         self.__rng = random.Random(self.__init_time)
         
@@ -70,6 +69,14 @@ class Game(ABC):
             for i, team in enumerate(teams):
                 team.team_id = i
             self.__teams = teams
+    
+    @property
+    def paused(self): return self.__paused
+    @paused.setter
+    def paused(self, now_paused: bool):
+        if not now_paused:
+            self.__time_offset += self.game_time_now() - self.__game_time
+        self.__paused = now_paused
             
     def get_team(self, team_id: int) -> Team | None:
         if not (0 <= team_id < len(self.teams)):
@@ -77,7 +84,7 @@ class Game(ABC):
         return self.teams[team_id]
         
     def game_time_now(self) -> int:
-        return self.__last_update if self.__paused or self.__loading else (time.time_ns() // 1000000) - self.__init_time - self.__pause_duration
+        return self.__game_time if self.paused else (time.time_ns() // 1000000) - self.__init_time - self.__time_offset
 
     def schedule_event[**Params, ReturnType](self, h: int, m: int, s: int, event: BoundEvent[Self, Params, ReturnType], *args: Params.args, **kwargs: Params.kwargs) -> None:
         """Schedule an event to be added to the event log.
@@ -98,7 +105,7 @@ class Game(ABC):
         # technically a min-heap would be optimal, but who cares, right?
     
     def schedule_tick(self) -> None:
-        if self.__paused or self.__loading: return
+        if self.paused: return
         if len(self.__scheduled_events) > 0:
             while len(self.__scheduled_events) > 0 and self.game_time_now() > self.__scheduled_events[0]["time"]:
                 inst = self.__scheduled_events.pop(0)
@@ -106,7 +113,7 @@ class Game(ABC):
                 bound_event: BoundEvent[Self, Any, Any] = getattr(self, inst["type"])
                 bound_event.call_without_side_effects(*inst["args"], **inst["kwargs"])
                     
-        self.__last_update = self.game_time_now()
+        self.__game_time = self.game_time_now()
 
     def save(self) -> None:
         if self.file is not None:
@@ -114,7 +121,7 @@ class Game(ABC):
             with open(self.file, "w") as f:
                 data: SaveFile = {
                     "init_time": self.__init_time,
-                    "last_update": self.__last_update,
+                    "game_time": self.__game_time,
                     "discord": {
                         "game": self.discord.to_dict(),
                         "team": [team.discord.to_dict() for team in self.teams] # pyright: ignore[reportPrivateUsage]
@@ -134,7 +141,7 @@ class Game(ABC):
             game.__game_id = UUID(file.stem)
             
             game.__init_time = data["init_time"]
-            game.__loading = True
+            game.paused = True
 
             game.__rng = random.Random(game.__init_time)
             
@@ -142,34 +149,25 @@ class Game(ABC):
             game.__scheduled_events = copy(game.event_log)
             game.__scheduled_events.sort(key=lambda e: e["time"])
 
-            while len(game.__scheduled_events) > 0 and data["last_update"] >= game.__scheduled_events[0]["time"]:
+            while len(game.__scheduled_events) > 0 and data["game_time"] >= game.__scheduled_events[0]["time"]:
                 inst = game.__scheduled_events.pop(0)
                 if inst.get("disabled", False):
                     game.logger.info(f"skipping disabled event {inst}")
                     continue
                 
-                game.__last_update = inst["time"]
+                game.__game_time = inst["time"]
                 bound_event: BoundEvent[Self, Any, Any] = getattr(game, inst["type"])
                 bound_event.call_without_side_effects(*inst["args"], **inst["kwargs"])
             
-            game.__loading = False
-            
-            paused_time = game.game_time_now() - data["last_update"]
-            if paused_time > 0: game.__reload__(paused_time)
+            game.__game_time = data["game_time"]
+            game.paused = False
             
             game.discord.data = data["discord"]["game"]
             for team, team_data in zip(game.teams, data["discord"]["team"]):
                 team.discord.data = team_data
             
             return game
-
-    @event
-    def __reload__(self, pause_duration: int) -> None:
-        self.__pause_duration += pause_duration
-
-    def unpause(self) -> None:
-        self.__paused = False
-        self.__pause_duration += self.game_time_now() - self.__last_update
+        
 
 # DISCORD
 class DiscordTeam:
@@ -211,7 +209,7 @@ class DiscordGame:
         return self._thread
     
     def get_team(self, user: Member | User | None):
-        assert isinstance(user, Member)
+        if TYPE_CHECKING: assert isinstance(user, Member)
         teams = [team for team in self.parent.teams if team.discord.role in user.roles]
 
         return teams[0] if len(teams) == 1 else None        

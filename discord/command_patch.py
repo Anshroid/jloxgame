@@ -16,16 +16,16 @@ class GameCommand[S](SlashCommand):
     def __init__(self, func: Callable[..., Any], *args: Any, getGameCtx: Callable[[int], S | None], **kwargs: Any) -> None:
         super().__init__(func, *args, **kwargs) # pyright: ignore[reportUnknownMemberType]
 
-        async def applied(dctx: ApplicationContext, *args: Any, **kwargs: Any):
-            assert dctx.channel_id is not None
-            gctx = getGameCtx(dctx.channel_id)
-            if gctx == None:
-                await dctx.respond("No game found in this channel!")
+        async def applied(ctx: ApplicationContext, *args: Any, **kwargs: Any):
+            assert ctx.channel_id is not None
+            game = getGameCtx(ctx.channel_id)
+            if game == None:
+                await ctx.respond("No game found in this channel!")
                 return
 
             if TYPE_CHECKING:
-                gctx = cast(Game, gctx)
-            await func(dctx, gctx, *args, **kwargs)
+                game = cast(Game, game)
+            await func(ctx, game, *args, **kwargs)
 
         self.callback = applied        
         

@@ -46,27 +46,27 @@ class GameManager[GameType: Game]:
     
     def load_game(self, file: pathlib.Path):
         try:
-            gctx = self._ctx_cls.load(file)
+            game = self._ctx_cls.load(file)
         except Exception:
             self.logger.warning(f"invalid file in save folder (game not loaded): {file}")
             traceback.print_exc()
             return
         
-        self.games[gctx.game_id] = gctx
-        gctx.file = file
+        self.games[game.game_id] = game
+        game.file = file
         
-        if self.bot: self.loop.create_task(self.bot.load_hook(gctx))
+        if self.bot: self.loop.create_task(self.bot.load_hook(game))
 
-        self.logger.info(f"loaded game {gctx.game_id}")
+        self.logger.info(f"loaded game {game.game_id}")
     
     def create(self) -> GameType:
-        gctx = self._ctx_cls()
-        self.games[gctx.game_id] = gctx
+        game = self._ctx_cls()
+        self.games[game.game_id] = game
         
         if self.save_dir:
-            gctx.file = self.save_dir / f"{gctx.game_id}.json"
+            game.file = self.save_dir / f"{game.game_id}.json"
             
-        return gctx
+        return game
     
     def delete(self, game: GameType):
         if self.bot: self.loop.create_task(self.bot.delete_hook(game))
@@ -78,7 +78,7 @@ class GameManager[GameType: Game]:
     
     def get_backups(self) -> list[pathlib.Path]:
         if self.save_dir:
-            return [gctx.file for gctx in self.games.values() if gctx.file]
+            return [game.file for game in self.games.values() if game.file]
         else:
             return []
     
@@ -88,21 +88,21 @@ class GameManager[GameType: Game]:
         t = 0
         while True:
             do_save = t >= 60
-            for gctx in self.games.values():
+            for game in self.games.values():
                 try:
-                    gctx.schedule_tick() # TODO: exception handling
+                    game.schedule_tick() # TODO: exception handling
                 except:
                     self.logger.error("scheduled event threw exception")
                 
                 if do_save:
-                    gctx.save()
+                    game.save()
             
             t = (not do_save) * (t+1)
             await asyncio.sleep(1)
     
     def save_all(self):
-        for gctx in self.games.values():
-                gctx.save()
+        for game in self.games.values():
+                game.save()
     
     def run(self):            
         try:
@@ -116,7 +116,7 @@ class GameManager[GameType: Game]:
             
             if self.bot: self.loop.run_until_complete(self.bot.close())
             
-            for gctx in self.games.values(): gctx.save()
+            for game in self.games.values(): game.save()
             
         finally:
             self.loop.close()

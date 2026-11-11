@@ -159,36 +159,36 @@ class Bot[GameType: Game](discord.Bot):
 
     # UNIVERSAL GAME COMMANDS
     
-    async def create(self, dctx: ApplicationContext, name: str) -> None:
+    async def create(self, ctx: ApplicationContext, name: str) -> None:
         """Create and set up a new game!"""
         
-        if isinstance(dctx.channel, discord.Thread):
-            await dctx.respond("Cannot create a game from a thread!", ephemeral=True)
+        if isinstance(ctx.channel, discord.Thread):
+            await ctx.respond("Cannot create a game from a thread!", ephemeral=True)
             return
         
-        assert isinstance(dctx.channel, TextChannel)
-        channel = dctx.channel
+        assert isinstance(ctx.channel, TextChannel)
+        channel = ctx.channel
         async def callback():
             game = self.manager.create()
             await self.create_hook(channel, name, game)
             return game
         
-        game = await self.configurator(dctx, callback)
+        game = await self.configurator(ctx, callback)
         if game:
             if game.game_id not in self.manager.games:
                 raise ValueError("Game returned from configurator not registered with GameManager! Use manager.create instead.")
             
             game.save()
 
-            await game.discord.thread.add_user(dctx.user)
+            await game.discord.thread.add_user(ctx.user)
             await game.discord.thread.send(f"Created a game in this thread!")
         
-            if not dctx.response.is_done():
-                await dctx.respond("Game successfully created!", ephemeral=True)
+            if not ctx.response.is_done():
+                await ctx.respond("Game successfully created!", ephemeral=True)
         
         else:
-            if not dctx.response.is_done():
-                await dctx.respond("Game not created!", ephemeral=True)
+            if not ctx.response.is_done():
+                await ctx.respond("Game not created!", ephemeral=True)
     
     async def team_autocomplete(self, ctx: AutocompleteContext):
         bot = cast(Bot[GameType], ctx.bot)
@@ -196,88 +196,90 @@ class Bot[GameType: Game](discord.Bot):
         return [] if game is None else [OptionChoice(team.name, team.team_id) for team in game.teams]
     
     @option("team", autocomplete=team_autocomplete, parameter_name="team_id")
-    async def join(self, dctx: ApplicationContext, game: GameType, team_id: int):
+    async def join(self, ctx: ApplicationContext, game: GameType, team_id: int):
         """Join a team in this thread's game."""
 
-        if game.discord.get_team(dctx.user) is not None:
-            await dctx.respond("You are already in a team!", ephemeral=True)
+        if game.discord.get_team(ctx.user) is not None:
+            await ctx.respond("You are already in a team!", ephemeral=True)
             return
 
         team = game.get_team(team_id)
 
         if team is None:
-            await dctx.respond("Team not found!", ephemeral=True)
+            await ctx.respond("Team not found!", ephemeral=True)
             return
 
-        assert isinstance(dctx.user, Member)
-        await dctx.user.add_roles(team.discord.role)
-        await game.discord.thread.add_user(dctx.user)
-        await dctx.respond("Successfully added you to that team!", ephemeral=True)
+        assert isinstance(ctx.user, Member)
+        await ctx.user.add_roles(team.discord.role)
+        await team.discord.thread.add_user(ctx.user)
+        await game.discord.thread.add_user(ctx.user)
+        await ctx.respond("Successfully added you to that team!", ephemeral=True)
     
     @default_permissions(manage_roles=True) # pyright: ignore[reportUntypedFunctionDecorator]
     @option("team", autocomplete=team_autocomplete, parameter_name="team_id")
-    async def assign(self, dctx: ApplicationContext, game: GameType, user: Member, team_id: int):
+    async def assign(self, ctx: ApplicationContext, game: GameType, user: Member, team_id: int):
         """Assign a player to a team in this thread's game."""
         
         if game.discord.get_team(user) is not None:
-            await dctx.respond("That player is already in a team!", ephemeral=True)
+            await ctx.respond("That player is already in a team!", ephemeral=True)
             return
 
         team = game.get_team(int(team_id))
 
         if team is None:
-            await dctx.respond("Team not found!", ephemeral=True)
+            await ctx.respond("Team not found!", ephemeral=True)
             return
         
-        assert isinstance(dctx.user, Member)
-        await dctx.user.add_roles(team.discord.role)
-        await game.discord.thread.add_user(dctx.user)
-        await dctx.respond("Successfully assigned that player to that team!", ephemeral=True)
+        assert isinstance(ctx.user, Member)
+        await ctx.user.add_roles(team.discord.role)
+        await team.discord.thread.add_user(ctx.user)
+        await game.discord.thread.add_user(ctx.user)
+        await ctx.respond("Successfully assigned that player to that team!", ephemeral=True)
     
-    async def leave(self, dctx: ApplicationContext, game: GameType):
+    async def leave(self, ctx: ApplicationContext, game: GameType):
         """Leave your team in this thread's game."""
         
-        assert isinstance(dctx.user, discord.Member)
+        assert isinstance(ctx.user, discord.Member)
 
-        team = game.discord.get_team(dctx.user)
+        team = game.discord.get_team(ctx.user)
         if team is None:
-            await dctx.respond("You are not in a team!", ephemeral=True)
+            await ctx.respond("You are not in a team!", ephemeral=True)
             return
 
-        assert isinstance(dctx.user, Member)
-        await dctx.user.remove_roles(team.discord.role)
-        await game.discord.thread.remove_user(dctx.user)
-        await dctx.respond("Successfully removed you from your team!", ephemeral=True)
+        assert isinstance(ctx.user, Member)
+        await ctx.user.remove_roles(team.discord.role)
+        await game.discord.thread.remove_user(ctx.user)
+        await ctx.respond("Successfully removed you from your team!", ephemeral=True)
     
     @default_permissions(manage_roles=True) # pyright: ignore[reportUntypedFunctionDecorator]
-    async def reload(self, dctx: ApplicationContext, game: GameType):
+    async def reload(self, ctx: ApplicationContext, game: GameType):
         """Reload this thread's game from its save file."""
         
         if game.file:
             game.save()
             self.manager.load_game(game.file)
-            await dctx.respond("Successfully reloaded game!")
+            await ctx.respond("Successfully reloaded game!")
         else:
-            await dctx.respond("Could not reload game!")
+            await ctx.respond("Could not reload game!")
 
-    async def clean(self, dctx: ApplicationContext, game: GameType):
+    async def clean(self, ctx: ApplicationContext, game: GameType):
         """Clean up and stop tracking this thread's game."""
         
         self.manager.delete(game)
         
-        await dctx.respond("Game thread successfully cleaned and unlinked!", ephemeral=True)
+        await ctx.respond("Game thread successfully cleaned and unlinked!", ephemeral=True)
     
-    async def view(self, dctx: ApplicationContext, game: GameType):
+    async def view(self, ctx: ApplicationContext, game: GameType):
         """Open the referee's Event Log view."""
         
         if len(game.event_log) == 0:
-            await dctx.respond("There are no events to view!", ephemeral=True)
+            await ctx.respond("There are no events to view!", ephemeral=True)
             return
         
         i = len(game.event_log) - 1
         while game.event_log[i]["type"] == "__reload__":
             i -= 1
-        await dctx.respond(view=RefereeView(game, self, i), embed=event_embed(game, i), ephemeral=True)
+        await ctx.respond(view=RefereeView(game, self, i), embed=event_embed(game, i), ephemeral=True)
 
     async def run_hook(self) -> None:
         await self.start(self.token)

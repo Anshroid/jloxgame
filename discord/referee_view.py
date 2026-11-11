@@ -13,11 +13,11 @@ if TYPE_CHECKING:
 
 from ..state import EventInstance
 
-def event_embed(gctx: Game, i: int) -> Embed:
-    inst = gctx.event_log[i]
+def event_embed(game: Game, i: int) -> Embed:
+    inst = game.event_log[i]
     embed = Embed()
     embed.title = f"Event {i}: `{inst["type"]}`"
-    bound_event: BoundEvent[Game, Any, Any] = getattr(gctx, inst["type"])
+    bound_event: BoundEvent[Game, Any, Any] = getattr(game, inst["type"])
     
     sig = signature(bound_event.event.func, eval_str=True)
     params = {k: v for k, v in sig.parameters.items() if k != "self"}
@@ -35,11 +35,11 @@ def event_embed(gctx: Game, i: int) -> Embed:
     return embed
 
 class RefereeView[GameType: Game](View):
-    def __init__(self, gctx: GameType, bot: Bot[GameType], i: int):
+    def __init__(self, game: GameType, bot: Bot[GameType], i: int):
         super().__init__(timeout=None)
         
         self.i = i
-        self.gctx = gctx
+        self.game = game
         
         
         self.bot = bot
@@ -62,7 +62,7 @@ class RefereeView[GameType: Game](View):
         low = max(self.i-12, 0)
         self.jump_dropdown = Select(options=[
             SelectOption(label=f"{timedelta(seconds=inst["time"] // 1000)} - {inst["type"]}", value=str(j), default=j == self.i) 
-            for inst, j in zip(self.gctx.event_log[low:self.i+13], range(low, self.i+13))
+            for inst, j in zip(self.game.event_log[low:self.i+13], range(low, self.i+13))
         ], placeholder="Jump to an event...")
         self.jump_dropdown.callback = self.jump
         
@@ -75,11 +75,11 @@ class RefereeView[GameType: Game](View):
         self.add_item(self.jump_dropdown)
         
     async def update(self):
-        embed = event_embed(self.gctx, self.i)
-        inst = self.gctx.event_log[self.i]
+        embed = event_embed(self.game, self.i)
+        inst = self.game.event_log[self.i]
         
         self.left_btn.disabled = self.i == 0
-        self.right_btn.disabled = self.i == len(self.gctx.event_log) - 1
+        self.right_btn.disabled = self.i == len(self.game.event_log) - 1
         
         event_disabled = inst.get("disabled", False)
         self.toggle_btn.label = "Enable" if event_disabled else "Disable"
@@ -89,22 +89,22 @@ class RefereeView[GameType: Game](View):
         low = max(self.i-12, 0)
         self.jump_dropdown.options=[
             SelectOption(label=f"{timedelta(seconds=inst["time"] // 1000)} - {inst["type"]}", value=str(j), default=j == self.i) 
-            for inst, j in zip(self.gctx.event_log[low:self.i+13], range(low, self.i+13))
+            for inst, j in zip(self.game.event_log[low:self.i+13], range(low, self.i+13))
         ]
         
         if self.parent: await self.parent.edit_original_response(embed=embed, view=self)
         
     async def left(self, interaction: Interaction):
         self.i -= 1
-        while self.gctx.event_log[self.i]["type"] == "__reload__" and self.i > 0:
+        while self.game.event_log[self.i]["type"] == "__reload__" and self.i > 0:
             self.i -= 1
         await self.update()
         await interaction.response.defer()
     
     async def edit(self, interaction: Interaction):
-        bound_event: BoundEvent[GameType, Any, Any] = getattr(self.gctx, self.gctx.event_log[self.i]["type"])
+        bound_event: BoundEvent[GameType, Any, Any] = getattr(self.game, self.game.event_log[self.i]["type"])
         sig = signature(bound_event.event.func, eval_str=True)
-        modal = EditEventModal(self.gctx.event_log[self.i], sig)
+        modal = EditEventModal(self.game.event_log[self.i], sig)
         await interaction.response.send_modal(modal)
         
         if await modal.wait():
@@ -112,7 +112,7 @@ class RefereeView[GameType: Game](View):
                 try:
                     assert modal.overall_input.value is not None
                     inst = json.loads(modal.overall_input.value)
-                    self.gctx.event_log[self.i] = inst
+                    self.game.event_log[self.i] = inst
                 
                 except Exception:
                     await interaction.respond("Something went wrong - could not edit event!", ephemeral=True)
@@ -125,32 +125,32 @@ class RefereeView[GameType: Game](View):
                     
                     args = [json.loads(input.value) for input in modal.param_inputs if input.value is not None]
                     kwargs = json.loads(modal.kwargs.value)
-                    self.gctx.event_log[self.i]["args"] = args
-                    self.gctx.event_log[self.i]["kwargs"] = kwargs
+                    self.game.event_log[self.i]["args"] = args
+                    self.game.event_log[self.i]["kwargs"] = kwargs
                     
                 except Exception:
                     await interaction.respond("Something went wrong - could not edit event!", ephemeral=True)
                     return
         
-        self.gctx.save()
-        assert self.gctx.file
-        new_gctx = self.bot.manager.load_game(self.gctx.file)
-        if new_gctx is not None:
-            self.bot.manager.games[self.gctx.game_id] = new_gctx
-            self.gctx = new_gctx
+        self.game.save()
+        assert self.game.file
+        new_game = self.bot.manager.load_game(self.game.file)
+        if new_game is not None:
+            self.bot.manager.games[self.game.game_id] = new_game
+            self.game = new_game
         
         await self.update()
     
     async def toggle(self, interaction: Interaction):
         await interaction.response.defer()
-        self.gctx.event_log[self.i]["disabled"] = not self.gctx.event_log[self.i].get("disabled", False)
+        self.game.event_log[self.i]["disabled"] = not self.game.event_log[self.i].get("disabled", False)
         
-        self.gctx.save()
-        assert self.gctx.file
-        new_gctx = self.bot.manager.load_game(self.gctx.file)
-        if new_gctx is not None:
-            self.bot.manager.games[self.gctx.game_id] = new_gctx
-            self.gctx = new_gctx
+        self.game.save()
+        assert self.game.file
+        new_game = self.bot.manager.load_game(self.game.file)
+        if new_game is not None:
+            self.bot.manager.games[self.game.game_id] = new_game
+            self.game = new_game
 
         await self.update()
         
@@ -160,7 +160,7 @@ class RefereeView[GameType: Game](View):
     
     async def right(self, interaction: Interaction):
         self.i += 1
-        while self.gctx.event_log[self.i]["type"] == "__reload__" and self.i < len(self.gctx.event_log) - 1:
+        while self.game.event_log[self.i]["type"] == "__reload__" and self.i < len(self.game.event_log) - 1:
             self.i += 1
         await self.update()
         await interaction.response.defer()

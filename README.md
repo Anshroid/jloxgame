@@ -43,7 +43,7 @@ You can now start to create normal commands with `@bot.command` as usual, or cre
 
 ```py
 @bot.game_command()
-async def do_something(dctx: ApplicationContext, gctx: ContextClass):
+async def do_something(ctx: ApplicationContext, game: ContextClass):
     ...
 ```
 
