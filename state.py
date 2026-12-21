@@ -5,7 +5,6 @@ from abc import ABC
 from typing import TYPE_CHECKING, Any, Self, TypedDict
 from uuid import UUID, uuid4
 
-from .abc import Serializable
 from .events import BoundEvent, EventInstance
 
 if TYPE_CHECKING:
@@ -19,14 +18,12 @@ class Team:
         self.team_id: int = -1
         self.discord = DiscordTeam(self)
     
-    def __hash__(self) -> int:
-        assert self.team_id != -1
-        return hash(self.team_id)
-    
     def __repr__(self) -> str:
         return self.name
 
-DiscordDict = TypedDict("DiscordDict", {"game": dict[str, Serializable] | None, "team": list[dict[str, Serializable] | None]})
+DiscordGameData = TypedDict("DiscordGameData", {"thread_id": int})
+DiscordTeamData = TypedDict("DiscordTeamData", {"thread_id": int, "role_id": int})
+DiscordDict = TypedDict("DiscordDict", {"game": DiscordGameData | None, "team": list[DiscordTeamData | None]})
 SaveFile = TypedDict("SaveFile", {"init_time": int, "game_time": int, "discord": DiscordDict, "event_log": list[EventInstance]})
 class Game(ABC):
     def __init__(self) -> None:
@@ -36,7 +33,7 @@ class Game(ABC):
         self.__game_id: UUID = uuid4()
         
         self.__paused = True
-        self.in_event = False
+        self.__in_event = False
 
         self.__logger = logging.LoggerAdapter(logging.getLogger(f"jloxgame.game"), extra={"gameId": self.game_id})
         
@@ -46,7 +43,7 @@ class Game(ABC):
 
         self.__rng = random.Random(self.__init_time)
         
-        self.event_log: list[EventInstance] = []
+        self.__event_log: list[EventInstance] = []
         self.__scheduled_events: list[EventInstance] = []
         self.__teams: tuple[Team, ...] = ()
         
@@ -58,6 +55,8 @@ class Game(ABC):
     def logger(self): return self.__logger
     @property
     def rng(self): return self.__rng
+    @property
+    def event_log(self): return self.__event_log
 
     @property
     def teams(self): return self.__teams
@@ -96,7 +95,7 @@ class Game(ABC):
             m (int): Number of minutes in the future to schedule.
             s (int): Number of seconds in the future to schedule.
         """
-        if not self.in_event: raise ValueError("Events may only be scheduled from inside events!")
+        if not self.__in_event: raise ValueError("Events may only be scheduled from inside events!")
         
         self.logger.info(f"scheduling event {event.event_type()}")
         inst = event.get_instance(self.game_time_now() + ((h*60 + m)*60 + s)*1000, *args, **kwargs)
@@ -145,7 +144,7 @@ class Game(ABC):
 
             game.__rng = random.Random(game.__init_time)
             
-            game.event_log = data["event_log"]
+            game.__event_log = data["event_log"]
             game.__scheduled_events = copy(game.event_log)
             game.__scheduled_events.sort(key=lambda e: e["time"])
 
@@ -174,7 +173,7 @@ class DiscordTeam:
     def __init__(self, parent: Team) -> None:
         self.parent = parent
         
-        self.data: dict[str, Any] | None = None
+        self.data: DiscordTeamData | None = None
         
         self._role: Role | None = None
         self._thread: Thread | None = None
@@ -191,7 +190,7 @@ class DiscordTeam:
             raise RuntimeError("This game has not been connected to Discord!")
         return self._thread
     
-    def to_dict(self) -> dict[str, Serializable] | None:
+    def to_dict(self) -> DiscordTeamData | None:
         if self._thread is None or self._role is None:
             return self.data
         else:
@@ -201,7 +200,7 @@ class DiscordGame:
     def __init__(self, parent: Game) -> None:
         self.parent = parent
         
-        self.data: dict[str, Any] | None = None
+        self.data: DiscordGameData | None = None
         
         self._thread: Thread | None = None
     
@@ -215,9 +214,9 @@ class DiscordGame:
         if TYPE_CHECKING: assert isinstance(user, Member)
         teams = [team for team in self.parent.teams if team.discord.role in user.roles]
 
-        return teams[0] if len(teams) == 1 else None        
+        return teams[0] if len(teams) == 1 else None
     
-    def to_dict(self) -> dict[str, Serializable] | None:
+    def to_dict(self) -> DiscordGameData | None:
         if self._thread is None:
             return self.data
         else:

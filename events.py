@@ -90,9 +90,9 @@ class BoundEvent[GameType: Game, **Params, ReturnType]:
         
         game.logger.info(f"processing event {self.event_type()}")
         
-        game.in_event = True
+        game._Game__in_event = True  # pyright: ignore[reportAttributeAccessIssue]
         ret = self.event.func(game, *args, **kwargs)
-        game.in_event = False
+        game._Game__in_event = False # pyright: ignore[reportAttributeAccessIssue]
         
         return ret
     
@@ -104,16 +104,18 @@ class BoundEvent[GameType: Game, **Params, ReturnType]:
         inst = self.get_instance(game.game_time_now(), *args, **kwargs)
         game.event_log.append(inst)
 
-        try:
-            asyncio.get_event_loop()
-            for callback in self.event.return_callbacks:
-                asyncio.create_task(callback(game, ret, *args, **kwargs))
-                
-            for callback in self.event.no_return_callbacks:
-                asyncio.create_task(callback(game, *args, **kwargs))
-                
-        except RuntimeError:
-            game.logger.warning("Unable to run callback, no event loop is running!")
+        # TODO: better linking logic
+        if game.discord._thread is not None: # pyright: ignore[reportPrivateUsage]
+            try:
+                asyncio.get_event_loop()
+                for callback in self.event.return_callbacks:
+                    asyncio.create_task(callback(game, ret, *args, **kwargs))
+                    
+                for callback in self.event.no_return_callbacks:
+                    asyncio.create_task(callback(game, *args, **kwargs))
+                    
+            except RuntimeError:
+                game.logger.warning("Unable to run callback, no event loop is running!")
             
         return ret
                 

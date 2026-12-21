@@ -1,4 +1,4 @@
-import asyncio, logging.config, os, pathlib, traceback
+import asyncio, logging.config, os, pathlib, traceback, time, math
 
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -29,7 +29,7 @@ class GameManager[GameType: Game]:
         
         try:
             self.loop = asyncio.get_event_loop()
-        except:
+        except RuntimeError:
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
         
@@ -48,7 +48,7 @@ class GameManager[GameType: Game]:
         try:
             game = self._ctx_cls.load(file)
         except Exception:
-            self.logger.warning(f"invalid file in save folder (game not loaded): {file}")
+            self.logger.warning(f"could not load game from file: {file}")
             traceback.print_exc()
             return
         
@@ -59,14 +59,11 @@ class GameManager[GameType: Game]:
 
         self.logger.info(f"loaded game {game.game_id}")
     
-    def create(self) -> GameType:
-        game = self._ctx_cls()
+    def register(self, game: GameType) -> None:
         self.games[game.game_id] = game
         
         if self.save_dir:
             game.file = self.save_dir / f"{game.game_id}.json"
-            
-        return game
     
     def delete(self, game: GameType):
         if self.bot: self.loop.create_task(self.bot.delete_hook(game))
@@ -85,20 +82,22 @@ class GameManager[GameType: Game]:
     async def scheduler(self) -> None:
         self.logger.info(f"starting event scheduler")
         
-        t = 0
+        n = 0
         while True:
-            do_save = t >= 60
+            n += 1
+            n %= 60
+            
             for game in self.games.values():
                 try:
                     game.schedule_tick() # TODO: exception handling
-                except:
+                except Exception:
                     self.logger.error("scheduled event threw exception")
+                    traceback.print_exc()
                 
-                if do_save:
-                    game.save()
+                if n == 0: game.save()
             
-            t = (not do_save) * (t+1)
-            await asyncio.sleep(1)
+            t = time.time()
+            await asyncio.sleep(math.ceil(t)-t) # prevent clock drift
     
     def save_all(self):
         for game in self.games.values():
@@ -111,7 +110,7 @@ class GameManager[GameType: Game]:
             
             self.loop.run_until_complete(task)
         
-        except:
+        except Exception:
             self.logger.info("shutting down")
             
             if self.bot: self.loop.run_until_complete(self.bot.close())

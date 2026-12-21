@@ -19,13 +19,14 @@ from .command_patch import GameCommand, GameCommandGroup
 from .referee_view import RefereeView, event_embed
 
 class Bot[GameType: Game](discord.Bot):
-    def __init__(self, token: str, configurator: AsyncCallable[[ApplicationContext, AsyncCallable[[], GameType]], GameType | None], joinable: bool=True, member_hostable: bool=True, backup_channel_id: int | None = None, *args: Any, **options: Any):
+    def __init__(self, token: str, joinable: bool=True, member_hostable: bool=True, backup_channel_id: int | None = None, *args: Any, **options: Any):
         super().__init__(*args, **options) # pyright: ignore[reportUnknownMemberType]
         
         self.manager: GameManager[GameType]
         self.thread_map: dict[int, UUID] = {}
 
-        self.configurator = configurator
+        async def configurator(_): return self.manager._ctx_cls() # pyright: ignore[reportPrivateUsage]
+        self.__configurator: AsyncCallable[[ApplicationContext], GameType] = configurator
         
         self.token = token
             
@@ -50,6 +51,10 @@ class Bot[GameType: Game](discord.Bot):
         
         if backup_channel_id is not None:
             asyncio.create_task(self.backup_poster(backup_channel_id))
+    
+    def configurator(self, func: AsyncCallable[[ApplicationContext], GameType]):
+        self.__configurator = func
+        return func
                 
     async def load_hook(self, game: GameType) -> None:
         await self.wait_until_ready()
@@ -61,7 +66,7 @@ class Bot[GameType: Game](discord.Bot):
         game.discord._thread = await self.get_or_fetch(Thread, game.discord.data["thread_id"]) # pyright: ignore[reportPrivateUsage]
 
         if game.discord._thread is None: # pyright: ignore[reportPrivateUsage]
-            self.logger.warning(f"could not find thread {game.discord.data["thread_idd"]} for game: {game.game_id}")
+            self.logger.warning(f"could not find thread {game.discord.data["thread_id"]} for game: {game.game_id}")
             return
         
         async def load_team(team: Team) -> bool:
@@ -87,7 +92,7 @@ class Bot[GameType: Game](discord.Bot):
                 
         self.thread_map[game.discord.thread.id] = game.game_id
         self.thread_map.update({team.discord.thread.id: game.game_id for team in game.teams if team.discord.thread})
-        self.logger.info(f"initialised discord for loaded game {game.game_id}")
+        self.logger.info(f"linked discord for loaded game {game.game_id}")
     
     async def create_hook(self, channel: TextChannel, name: str, game: GameType) -> None:        
         async def create_team(team: Team):
@@ -100,11 +105,16 @@ class Bot[GameType: Game](discord.Bot):
         
         self.thread_map[game.discord.thread.id] = game.game_id
         self.thread_map.update({team.discord.thread.id: game.game_id for team in game.teams if team.discord.thread})
-        self.logger.info(f"initialised discord for created game {game.game_id}")
+        self.logger.info(f"linked discord for created game {game.game_id}")
         
     async def delete_hook(self, game: GameType):
+        for team in game.teams:
+            del self.thread_map[team.discord.thread.id]
+        del self.thread_map[game.discord.thread.id]
+            
         await asyncio.gather(*[team.discord.role.delete() for team in game.teams if team.discord.role])
         # await asyncio.gather(*[obj.discord.thread.delete() for obj in game.teams + (game,) if obj.discord.thread])
+        
         
     def command[**Ts](self, **kwargs: Any):
         def decorator(func: AsyncCallable[Concatenate[ApplicationContext, Ts], None]): # pyright: ignore[reportUnknownParameterType]
@@ -168,15 +178,11 @@ class Bot[GameType: Game](discord.Bot):
         
         assert isinstance(ctx.channel, TextChannel)
         channel = ctx.channel
-        async def callback():
-            game = self.manager.create()
-            await self.create_hook(channel, name, game)
-            return game
         
-        game = await self.configurator(ctx, callback)
+        game = await self.__configurator(ctx)
         if game:
-            if game.game_id not in self.manager.games:
-                raise ValueError("Game returned from configurator not registered with GameManager! Use manager.create instead.")
+            self.manager.register(game)
+            await self.create_hook(channel, name, game)
             
             game.save()
 
