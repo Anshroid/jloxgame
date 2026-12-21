@@ -33,8 +33,9 @@ class GameManager[GameType: Game]:
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
         
-    def add(self, bot: Bot[GameType]):
+    def attach_bot(self, bot: Bot[GameType], token: str):
         self.bot = bot
+        bot.token = token
         bot.manager = self
                 
     def load_all_games(self, dir: pathlib.Path | None = None):
@@ -53,7 +54,6 @@ class GameManager[GameType: Game]:
             return
         
         self.games[game.game_id] = game
-        game.file = file
         
         if self.bot: self.loop.create_task(self.bot.load_hook(game))
 
@@ -113,7 +113,7 @@ class GameManager[GameType: Game]:
         except Exception:
             self.logger.info("shutting down")
             
-            if self.bot: self.loop.run_until_complete(self.bot.close())
+            if self.bot: self.loop.run_until_complete(self.bot.exit_hook())
             
             for game in self.games.values(): game.save()
             

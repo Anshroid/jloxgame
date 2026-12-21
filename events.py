@@ -4,13 +4,15 @@ from types import GenericAlias
 from typing import TYPE_CHECKING, Callable, Concatenate, NotRequired, TypedDict, cast, get_args, get_origin, overload
 from inspect import Parameter, Signature, signature, iscoroutinefunction
 
+
 from .abc import AsyncCallable, Serializable
 if TYPE_CHECKING:
+    from .discord.context import GameModel
     from .state import Game
 
 type EventFunc[GameType: Game, **Params, ReturnType] = Callable[Concatenate[GameType, Params], ReturnType] 
-type CallbackWithReturnedVal[GameType: Game, **Params, ReturnType] = AsyncCallable[Concatenate[GameType, ReturnType, Params], None]
-type CallbackWithoutReturnedVal[GameType: Game, **Params] = AsyncCallable[Concatenate[GameType, Params], None]
+type CallbackWithReturnedVal[GameType: Game, **Params, ReturnType] = AsyncCallable[Concatenate[GameType, GameModel[GameType], ReturnType, Params], None]
+type CallbackWithoutReturnedVal[GameType: Game, **Params] = AsyncCallable[Concatenate[GameType, GameModel[GameType], Params], None]
 
 def _serializable(_type: type) -> bool:
     if _type in (str, int, float, bool):
@@ -104,15 +106,14 @@ class BoundEvent[GameType: Game, **Params, ReturnType]:
         inst = self.get_instance(game.game_time_now(), *args, **kwargs)
         game.event_log.append(inst)
 
-        # TODO: better linking logic
-        if game.discord._thread is not None: # pyright: ignore[reportPrivateUsage]
+        if game.bot is not None:
             try:
                 asyncio.get_event_loop()
                 for callback in self.event.return_callbacks:
-                    asyncio.create_task(callback(game, ret, *args, **kwargs))
+                    asyncio.create_task(callback(game, game.bot.model_map[game.game_id], ret, *args, **kwargs))
                     
                 for callback in self.event.no_return_callbacks:
-                    asyncio.create_task(callback(game, *args, **kwargs))
+                    asyncio.create_task(callback(game, game.bot.model_map[game.game_id], *args, **kwargs))
                     
             except RuntimeError:
                 game.logger.warning("Unable to run callback, no event loop is running!")

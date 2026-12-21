@@ -8,26 +8,14 @@ from uuid import UUID, uuid4
 from .events import BoundEvent, EventInstance
 
 if TYPE_CHECKING:
-    from discord import Member, Role, Thread, User
+    from .discord import Bot
 
-class Team:
-    def __init__(self, name: str, colour: int) -> None:
-        self.name = name
-        self.colour = colour
-        
-        self.team_id: int = -1
-        self.discord = DiscordTeam(self)
-    
-    def __repr__(self) -> str:
-        return self.name
-
-DiscordGameData = TypedDict("DiscordGameData", {"thread_id": int})
-DiscordTeamData = TypedDict("DiscordTeamData", {"thread_id": int, "role_id": int})
-DiscordDict = TypedDict("DiscordDict", {"game": DiscordGameData | None, "team": list[DiscordTeamData | None]})
-SaveFile = TypedDict("SaveFile", {"init_time": int, "game_time": int, "discord": DiscordDict, "event_log": list[EventInstance]})
+SaveFile = TypedDict("SaveFile", {"init_time": int, "game_time": int, "event_log": list[EventInstance]})
 class Game(ABC):
     def __init__(self) -> None:
         super().__init__()
+
+        self.bot: Bot[Self] | None = None
         
         self.file: pathlib.Path | None = None
         self.__game_id: UUID = uuid4()
@@ -45,9 +33,6 @@ class Game(ABC):
         
         self.__event_log: list[EventInstance] = []
         self.__scheduled_events: list[EventInstance] = []
-        self.__teams: tuple[Team, ...] = ()
-        
-        self.discord: DiscordGame = DiscordGame(self)
     
     @property
     def game_id(self): return self.__game_id
@@ -57,17 +42,6 @@ class Game(ABC):
     def rng(self): return self.__rng
     @property
     def event_log(self): return self.__event_log
-
-    @property
-    def teams(self): return self.__teams
-    @teams.setter
-    def teams(self, teams: tuple[Team, ...]):
-        if len(self.__teams) != 0:
-            raise ValueError("Cannot change teams after game creation!")
-        else:
-            for i, team in enumerate(teams):
-                team.team_id = i
-            self.__teams = teams
     
     @property
     def paused(self): return self.__paused
@@ -76,11 +50,6 @@ class Game(ABC):
         if not now_paused:
             self.__time_offset += self.game_time_now() - self.__game_time
         self.__paused = now_paused
-            
-    def get_team(self, team_id: int) -> Team | None:
-        if not (0 <= team_id < len(self.teams)):
-            return None
-        return self.teams[team_id]
         
     def game_time_now(self) -> int:
         return self.__game_time if self.paused else (time.time_ns() // 1000000) - self.__init_time - self.__time_offset
@@ -121,10 +90,6 @@ class Game(ABC):
                 data: SaveFile = {
                     "init_time": self.__init_time,
                     "game_time": self.__game_time,
-                    "discord": {
-                        "game": self.discord.to_dict(),
-                        "team": [team.discord.to_dict() for team in self.teams] # pyright: ignore[reportPrivateUsage]
-                    },
                     "event_log": self.event_log,
                 }
                 if len(data["event_log"]) > 0 and data["event_log"][-1]["type"] == "__reload__":
@@ -138,6 +103,7 @@ class Game(ABC):
             
             game = cls()
             game.__game_id = UUID(file.stem)
+            game.file = file
             
             game.__init_time = data["init_time"]
             game.paused = True
@@ -160,64 +126,5 @@ class Game(ABC):
             
             game.__game_time = data["game_time"]
             game.paused = False
-            
-            game.discord.data = data["discord"]["game"]
-            for team, team_data in zip(game.teams, data["discord"]["team"]):
-                team.discord.data = team_data
-            
+
             return game
-        
-
-# DISCORD
-class DiscordTeam:
-    def __init__(self, parent: Team) -> None:
-        self.parent = parent
-        
-        self.data: DiscordTeamData | None = None
-        
-        self._role: Role | None = None
-        self._thread: Thread | None = None
-        
-    @property
-    def role(self) -> Role:
-        if self._role is None:
-            raise RuntimeError("This game has not been connected to Discord!")
-        return self._role
-    
-    @property
-    def thread(self) -> Thread:
-        if self._thread is None:
-            raise RuntimeError("This game has not been connected to Discord!")
-        return self._thread
-    
-    def to_dict(self) -> DiscordTeamData | None:
-        if self._thread is None or self._role is None:
-            return self.data
-        else:
-            return {"thread_id": self.thread.id, "role_id": self.role.id}
-
-class DiscordGame:
-    def __init__(self, parent: Game) -> None:
-        self.parent = parent
-        
-        self.data: DiscordGameData | None = None
-        
-        self._thread: Thread | None = None
-    
-    @property
-    def thread(self) -> Thread:
-        if self._thread is None:
-            raise RuntimeError("This game has not been connected to Discord!")
-        return self._thread
-    
-    def get_team(self, user: Member | User | None):
-        if TYPE_CHECKING: assert isinstance(user, Member)
-        teams = [team for team in self.parent.teams if team.discord.role in user.roles]
-
-        return teams[0] if len(teams) == 1 else None
-    
-    def to_dict(self) -> DiscordGameData | None:
-        if self._thread is None:
-            return self.data
-        else:
-            return {"thread_id": self.thread.id}
